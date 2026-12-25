@@ -17,6 +17,7 @@ router = APIRouter()
 ROOT = Path(__file__).resolve().parent
 DB = ROOT / "data" / "retailiq.db"
 IST = timezone(timedelta(hours=5, minutes=30))
+CATS = ["Rent", "Salary", "Electricity", "Transport", "Supplies", "Marketing", "Other"]
 WD = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 if not DB.exists() and (ROOT / "retailiq.db").exists():
@@ -42,6 +43,8 @@ def prepare():
             c.execute("ALTER TABLE sales ADD COLUMN bill_id TEXT")
         c.execute("CREATE TABLE IF NOT EXISTS credits (id INTEGER PRIMARY KEY AUTOINCREMENT, customer_name TEXT, "
                   "amount REAL, phone TEXT DEFAULT '', created_at TEXT, status TEXT DEFAULT 'pending')")
+        c.execute("CREATE TABLE IF NOT EXISTS expenses (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, "
+                  "category TEXT, amount REAL, note TEXT DEFAULT '')")
         c.execute("CREATE TABLE IF NOT EXISTS sentiment_log (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, "
                   "kind TEXT, text TEXT, label TEXT, score REAL, reason TEXT)")
         c.commit()
@@ -103,6 +106,15 @@ def daily(a, b):
                     "bills": r[3] if r else 0, "units": r[4] if r else 0})
         d += timedelta(days=1)
     return out
+
+
+def today_ist():
+    return datetime.now(IST).date()
+
+
+def exp_total(a, b):
+    r = q("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE date BETWEEN ? AND ?", (a, b))
+    return round(r[0][0]) if r else 0
 
 
 def forecast(series, n=7):
@@ -170,8 +182,11 @@ async def overview(days: int = 7):
     cur, prev = rng(a, b), rng(pa, pb)
     series = daily(a, b)
     today, yest = series[-1], (series[-2] if len(series) > 1 else {"revenue": 0, "profit": 0, "bills": 0})
+    cur["expenses"] = exp_total(a, iso(max(end, today_ist())))
+    prev["expenses"] = exp_total(pa, pb)
+    cur["net"], prev["net"] = cur["profit"] - cur["expenses"], prev["profit"] - prev["expenses"]
     kp = {}
-    for k in ("revenue", "profit", "bills", "avg_bill", "margin"):
+    for k in ("revenue", "profit", "bills", "avg_bill", "margin", "expenses", "net"):
         kp[k] = {"value": cur[k], "prev": prev[k], "change": pct(cur[k], prev[k])}
     cats = q(f"SELECT COALESCE(p.category,'Other'), SUM({SALE}) FROM sales s JOIN products p ON p.id=s.product_id WHERE {D} BETWEEN ? AND ? GROUP BY 1 ORDER BY 2 DESC", (a, b))
     top = q(f"SELECT p.name, SUM(s.quantity), SUM({SALE}), SUM({PROFIT}) FROM sales s JOIN products p ON p.id=s.product_id WHERE {D} BETWEEN ? AND ? GROUP BY p.id ORDER BY 3 DESC LIMIT 6", (a, b))
@@ -217,6 +232,8 @@ async def overview(days: int = 7):
         ins.append({"icon": "tag", "text": f"{lm[0]['name']} sells but earns only {lm[0]['margin']}% margin. Consider raising its price."})
     if dead:
         ins.append({"icon": "box", "text": f"{len(dead)} items did not sell in 30 days. {sum(x['value'] for x in dead):,} rupees is tied up in them."})
+    if cur["expenses"] and cur["revenue"]:
+        ins.append({"icon": "tag", "text": f"Expenses are {round(cur['expenses'] / cur['revenue'] * 100)}% of revenue. Net profit is {cur['net']:,} rupees."})
     fc = forecast(series if days >= 14 else daily(iso(end - timedelta(days=13)), iso(end)))
     if fc:
         ins.append({"icon": "spark", "text": f"Forecast: about {sum(x['revenue'] for x in fc):,} rupees expected in the next 7 days."})
@@ -377,6 +394,10 @@ async def report(kind: str, days: int = 30):
             if kind == "reorder" and not r["reorder"]:
                 continue
             w.writerow([r["name"], r["category"], r["stock"], r["sold30"], r["days_left"] or "", r["status"], r["reorder"], r["value"]])
+    elif kind == "expenses":
+        w.writerow(["Date", "Category", "Amount", "Note"])
+        for r in (await expenses(days))["items"]:
+            w.writerow([r["date"], r["category"], r["amount"], r["note"]])
     elif kind == "udhaar":
         w.writerow(["Customer", "Amount", "Phone", "Date", "Status"])
         for r in udhaar_rows():
@@ -389,3 +410,112 @@ async def report(kind: str, days: int = 30):
         raise HTTPException(404, "Unknown report")
     return Response(buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="retailiq_{kind}.csv"'})
+
+
+class Expense(BaseModel):
+    category: str = "Other"
+    amount: float
+    note: str = ""
+    date: str = ""
+
+
+@router.get("/api/expenses")
+async def expenses(days: int = 30):
+    days = max(1, min(days, 365))
+    end = max(latest(), today_ist())
+    a, b = iso(end - timedelta(days=days - 1)), iso(end)
+    rows = q("SELECT id, date, category, amount, COALESCE(note,'') FROM expenses WHERE date BETWEEN ? AND ? ORDER BY date DESC, id DESC", (a, b))
+    by = {}
+    for r in rows:
+        by[r[2]] = by.get(r[2], 0) + r[3]
+    sales_end = latest()
+    s = rng(a, iso(sales_end)) if sales_end >= end - timedelta(days=days - 1) else rng(a, b)
+    total = round(sum(r[3] for r in rows))
+    return {"categories": CATS, "days": days, "total": total, "revenue": s["revenue"], "gross_profit": s["profit"],
+            "net_profit": s["profit"] - total, "ratio": round(total / s["revenue"] * 100, 1) if s["revenue"] else 0,
+            "by_category": [{"name": k, "amount": round(v)} for k, v in sorted(by.items(), key=lambda x: -x[1])],
+            "items": [{"id": r[0], "date": r[1], "category": r[2], "amount": r[3], "note": r[4]} for r in rows[:150]]}
+
+
+@router.post("/api/expenses")
+async def add_expense(b: Expense, x_pin: str = Header("")):
+    check(x_pin)
+    if b.amount <= 0:
+        raise HTTPException(400, "Amount must be above zero")
+    try:
+        d = iso(datetime.strptime(b.date, "%Y-%m-%d").date()) if b.date else iso(today_ist())
+    except ValueError:
+        raise HTTPException(400, "Date must be YYYY-MM-DD")
+    c = con()
+    try:
+        c.execute("INSERT INTO expenses (date, category, amount, note) VALUES (?,?,?,?)", (d, b.category.strip()[:30] or "Other", b.amount, b.note.strip()[:120]))
+        c.commit()
+    finally:
+        c.close()
+    return {"ok": True}
+
+
+@router.delete("/api/expenses/{eid}")
+async def del_expense(eid: int, x_pin: str = Header("")):
+    check(x_pin)
+    c = con()
+    try:
+        c.execute("DELETE FROM expenses WHERE id=?", (eid,))
+        c.commit()
+    finally:
+        c.close()
+    return {"ok": True}
+
+
+FEST = [("Christmas", 12, 25), ("New Year", 12, 31), ("Makar Sankranti", 1, 14), ("Republic Day", 1, 26),
+        ("Valentine's Day", 2, 14), ("Women's Day", 3, 8), ("Independence Day", 8, 15), ("Children's Day", 11, 14)]
+
+
+def upcoming_festivals(t, within=30):
+    out = []
+    for n, m, d in FEST:
+        for y in (t.year, t.year + 1):
+            dt = datetime(y, m, d).date()
+            if 0 <= (dt - t).days <= within:
+                out.append({"name": n, "date": iso(dt), "days": (dt - t).days})
+                break
+    return sorted(out, key=lambda x: x["days"])
+
+
+def offers_data():
+    end = latest()
+    inv = inventory_rows(end)
+    top = sorted([x for x in inv if x["sold30"] > 0], key=lambda x: -x["sold30"])
+    offers = []
+
+    def disc_for(x):
+        return int(max(0, min(30, x["margin"] * 0.5)) // 5 * 5)
+
+    for x in [i for i in inv if i["status"] == "dead" and i["stock"] > 0][:4]:
+        dc = disc_for(x)
+        if dc >= 5:
+            now = round(x["price"] * (1 - dc / 100))
+            offers.append({"type": "Clear dead stock", "title": f"{dc}% off on {x['name']}",
+                           "detail": f"No sales in 30 days. {x['stock']} units, {x['value']:,} rupees tied up. After {dc}% off you still earn {now - x['cost']:,.0f} rupees per piece.",
+                           "message": f"Special offer! {x['name']} now {dc}% off: just Rs {now} (was Rs {x['price']:.0f}). Limited stock. Visit us today!"})
+        elif top:
+            offers.append({"type": "Bundle", "title": f"Bundle {x['name']} with {top[0]['name']}",
+                           "detail": f"{x['name']} has a low margin, so do not discount it. Offer it free or at a small price with {top[0]['name']}, your best seller.",
+                           "message": f"Buy {top[0]['name']} and get a special price on {x['name']}! Limited time. Visit us today!"})
+    for x in [i for i in inv if i["status"] == "ok" and i["sold30"] > 0 and (i["days_left"] or 0) > 60][:2]:
+        dc = max(5, disc_for(x) // 2 // 5 * 5)
+        offers.append({"type": "Slow mover", "title": f"{dc}% festival-style offer on {x['name']}",
+                       "detail": f"Stock lasts {x['days_left']} days at the current pace. A small offer frees cash.",
+                       "message": f"{x['name']} now {dc}% off this week only! Visit us today!"})
+    for f in upcoming_festivals(datetime.now(IST).date(), 30)[:2]:
+        names = ", ".join(x["name"] for x in top[:3]) or "your best sellers"
+        offers.append({"type": f"{f['name']} in {f['days']} days" if f["days"] else f"{f['name']} today",
+                       "title": f"{f['name']} sale",
+                       "detail": f"Stock up on {names} before {f['name']}. Announce a combo offer a week early on WhatsApp and Telegram.",
+                       "message": f"Happy {f['name']}! Special festival offers on {names} at our shop. Visit us today!"})
+    return {"data_date": iso(end), "festivals": upcoming_festivals(datetime.now(IST).date(), 45), "offers": offers}
+
+
+@router.get("/api/offers")
+async def offers():
+    return offers_data()

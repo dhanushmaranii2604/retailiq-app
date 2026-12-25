@@ -76,10 +76,69 @@ def udhaar_line():
         return ""
 
 
+def money_line(d):
+    """Expenses and net profit for one date (empty if no expenses)."""
+    try:
+        ds = d.isoformat()
+        db = sqlite3.connect(str(DB))
+        try:
+            ex = db.execute("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE date=?", (ds,)).fetchone()[0]
+            pr = db.execute("SELECT COALESCE(SUM(s.quantity*(s.unit_price-p.cost_price)),0) FROM sales s JOIN products p ON p.id=s.product_id WHERE substr(s.sale_date,1,10)=?", (ds,)).fetchone()[0]
+        finally:
+            db.close()
+        if not ex:
+            return ""
+        return "\n\nExpenses: Rs %s\nNet profit: Rs %s" % (format(round(ex), ","), format(round(pr - ex), ","))
+    except Exception:
+        return ""
+
+
+async def expense_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not allowed(update):
+        return
+    args = ctx.args or []
+    try:
+        amount = float(args[0].replace(",", "").replace("\u20b9", ""))
+        assert amount > 0
+    except Exception:
+        await update.message.reply_text("Use: /expense 500 rent June shop rent\nCategories: Rent, Salary, Electricity, Transport, Supplies, Marketing, Other")
+        return
+    cats = ["Rent", "Salary", "Electricity", "Transport", "Supplies", "Marketing", "Other"]
+    cat, note = "Other", " ".join(args[1:])
+    if len(args) > 1:
+        m = [c for c in cats if c.lower() == args[1].lower()]
+        if m:
+            cat, note = m[0], " ".join(args[2:])
+    db = sqlite3.connect(str(DB))
+    try:
+        db.execute("CREATE TABLE IF NOT EXISTS expenses (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, category TEXT, amount REAL, note TEXT DEFAULT '')")
+        db.execute("INSERT INTO expenses (date, category, amount, note) VALUES (?,?,?,?)", (datetime.now(IST).date().isoformat(), cat, amount, note[:120]))
+        tot = db.execute("SELECT COALESCE(SUM(amount),0) FROM expenses WHERE date=?", (datetime.now(IST).date().isoformat(),)).fetchone()[0]
+        db.commit()
+    finally:
+        db.close()
+    await update.message.reply_text("Saved: Rs %s, %s\nToday's expenses: Rs %s" % (format(round(amount), ","), cat, format(round(tot), ",")))
+
+
+async def offers_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not allowed(update):
+        return
+    try:
+        from api_extra import offers_data
+        o = offers_data()["offers"][:4]
+        if not o:
+            await update.message.reply_text("No offers needed now. Stock is moving well.")
+            return
+        await update.message.reply_text("Offer ideas\n\n" + "\n\n".join("\u2022 %s\n%s" % (x["title"], x["detail"]) for x in o))
+    except Exception:
+        log.exception("offers failed")
+        await update.message.reply_text("Sorry, could not build offers.")
+
+
 async def build_report(agent):
     from reports import day_report
     now = datetime.now(IST)
-    return "RetailIQ daily report (%s)\n\n%s" % (now.strftime("%d-%m-%Y"), day_report(now.date()))
+    return "RetailIQ daily report (%s)\n\n%s" % (now.strftime("%d-%m-%Y"), day_report(now.date()) + money_line(now.date()))
 
 
 async def build_yesterday(agent):
@@ -87,7 +146,7 @@ async def build_yesterday(agent):
     now = datetime.now(IST)
     d = (now - timedelta(days=1)).date()
     greet = "Good morning" if now.hour < 12 else "Good afternoon" if now.hour < 17 else "Good evening"
-    return greet + "! Here is your detailed report for " + d.isoformat() + "\n\n" + day_report(d) + udhaar_line()
+    return greet + "! Here is your detailed report for " + d.isoformat() + "\n\n" + day_report(d) + money_line(d) + udhaar_line()
 
 
 async def myid_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -108,6 +167,7 @@ async def start_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "/report today's report, /yesterday yesterday's detailed report, "
             "/autopilot reorder suggestions, /impact automation results.\n"
             "/feedback <customer words> sentiment check, /mood sentiment summary.\n"
+            "/expense 500 rent note, /offers discount ideas.\n"
             "Send a bill photo to add stock (add the word 'sale' in the caption for a sales page)."
         )
 
@@ -233,6 +293,8 @@ async def start_telegram(agent):
         app.add_handler(CommandHandler("yesterday", yesterday_cmd))
         app.add_handler(CommandHandler("feedback", feedback_cmd))
         app.add_handler(CommandHandler("mood", mood_cmd))
+        app.add_handler(CommandHandler("expense", expense_cmd))
+        app.add_handler(CommandHandler("offers", offers_cmd))
         for mod, fn in (("autopilot", "register_autopilot"), ("bill_photo", "register_bills")):
             try:
                 getattr(__import__(mod), fn)(app)

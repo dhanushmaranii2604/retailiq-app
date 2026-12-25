@@ -18,6 +18,7 @@ log = logging.getLogger("retailiq-web")
 
 @asynccontextmanager
 async def lifespan(app):
+    persist.start()
     async with AsyncExitStack() as stack:
         params = StdioServerParameters(command=sys.executable, args=["mcp_server.py"])
         read, write = await stack.enter_async_context(stdio_client(params))
@@ -41,6 +42,7 @@ async def lifespan(app):
         tg = await start_telegram(app.state.agent)
         yield
         await stop_telegram(tg)
+    persist.stop()
 
 app = FastAPI(lifespan=lifespan)
 
@@ -504,6 +506,9 @@ _DB = _BASE / "data" / "retailiq.db"
 if not _DB.exists() and (_BASE / "retailiq.db").exists():
     _DB.parent.mkdir(exist_ok=True)
     shutil.copy(_BASE / "retailiq.db", _DB)
+
+import persist
+persist.restore()
 
 
 def _q(sql, args=()):
