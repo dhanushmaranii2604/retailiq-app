@@ -1,6 +1,6 @@
 fastapi
 uvicorn
-mcp
+mcp<2
 openai
 google-genai
 python-telegram-bot
