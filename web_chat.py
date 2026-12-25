@@ -1,4 +1,4 @@
-﻿import json
+import json
 import logging
 import sys
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -498,7 +498,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 _IST = timezone(timedelta(hours=5, minutes=30))
-_DB = Path(__file__).resolve().parent / "data" / "retailiq.db"
+_BASE = Path(__file__).resolve().parent
+_DB = _BASE / "data" / "retailiq.db"
+if not _DB.exists():
+    _DB = _BASE / "retailiq.db"
 
 
 def _q(sql, args=()):
