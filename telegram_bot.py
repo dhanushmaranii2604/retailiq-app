@@ -106,6 +106,7 @@ async def start_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "RetailIQ is ready. Ask about sales, profit or stock.\n"
             "/report today's report, /yesterday yesterday's detailed report, "
             "/autopilot reorder suggestions, /impact automation results.\n"
+            "/feedback <customer words> sentiment check, /mood sentiment summary.\n"
             "Send a bill photo to add stock (add the word 'sale' in the caption for a sales page)."
         )
 
@@ -132,6 +133,43 @@ async def yesterday_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Sorry, could not build the report.")
 
 
+async def log_tone(text):
+    try:
+        if len(text.split()) >= 4:
+            from sentiment import analyze, save
+            save("owner", text, await analyze(text))
+    except Exception:
+        log.exception("Tone log failed")
+
+
+async def feedback_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not allowed(update):
+        return
+    text = " ".join(ctx.args).strip()
+    if not text:
+        await update.message.reply_text("Send: /feedback <customer's words>\nExample: /feedback The shirt quality is very bad")
+        return
+    try:
+        from sentiment import analyze, save
+        res = await analyze(text)
+        save("customer", text, res)
+        await update.message.reply_text("Saved. Sentiment: %s (%+.1f)\nReason: %s" % (res["label"].capitalize(), res["score"], res["reason"]))
+    except Exception:
+        log.exception("Feedback failed")
+        await update.message.reply_text("Sorry, could not analyse that.")
+
+
+async def mood_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not allowed(update):
+        return
+    try:
+        from sentiment import summary
+        await update.message.reply_text(summary(7))
+    except Exception:
+        log.exception("Mood failed")
+        await update.message.reply_text("Sorry, could not build the summary.")
+
+
 async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not allowed(update):
         return
@@ -144,6 +182,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "tg-%s" % update.effective_chat.id, text, "English"
         )
         await update.message.reply_text(clean(reply))
+        asyncio.create_task(log_tone(text))
     except Exception:
         log.exception("Telegram chat failed")
         await update.message.reply_text("Sorry, an error occurred. Please try again.")
@@ -191,6 +230,8 @@ async def start_telegram(agent):
         app.add_handler(CommandHandler("myid", myid_cmd))
         app.add_handler(CommandHandler("report", report_cmd))
         app.add_handler(CommandHandler("yesterday", yesterday_cmd))
+        app.add_handler(CommandHandler("feedback", feedback_cmd))
+        app.add_handler(CommandHandler("mood", mood_cmd))
         for mod, fn in (("autopilot", "register_autopilot"), ("bill_photo", "register_bills")):
             try:
                 getattr(__import__(mod), fn)(app)
