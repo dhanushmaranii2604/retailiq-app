@@ -498,10 +498,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 _IST = timezone(timedelta(hours=5, minutes=30))
+import shutil
+
 _BASE = Path(__file__).resolve().parent
 _DB = _BASE / "data" / "retailiq.db"
-if not _DB.exists():
-    _DB = _BASE / "retailiq.db"
+if not _DB.exists() and (_BASE / "retailiq.db").exists():
+    _DB.parent.mkdir(exist_ok=True)
+    shutil.copy(_BASE / "retailiq.db", _DB)
 
 
 def _q(sql, args=()):
@@ -513,8 +516,16 @@ def _q(sql, args=()):
         con.close()
 
 
+def _latest():
+    try:
+        r = _q("SELECT MAX(substr(sale_date,1,10)) FROM sales")[0][0]
+        return datetime.strptime(r, "%Y-%m-%d") if r else datetime.now(_IST)
+    except Exception:
+        return datetime.now(_IST)
+
+
 def _day(back):
-    return (datetime.now(_IST) - timedelta(days=back)).strftime("%Y-%m-%d")
+    return (_latest() - timedelta(days=back)).strftime("%Y-%m-%d")
 
 
 def _tot(d):
