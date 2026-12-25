@@ -1,5 +1,4 @@
 .env
-*.db
 __pycache__/
 venv/
 _archive/
