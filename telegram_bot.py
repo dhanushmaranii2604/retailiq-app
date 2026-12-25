@@ -44,13 +44,14 @@ def clean(text):
             if header is None:
                 header = cells
                 continue
-            out.append(", ".join("%s: %s" % (h, c) for h, c in zip(header, cells)))
+            out.append("\u2022 " + "  \u00b7  ".join("%s: %s" % (h, c) for h, c in zip(header, cells)))
             continue
         header = None
         s = s.replace("**", "").replace("__", "")
         s = re.sub(r"^#+\s*", "", s)
+        s = re.sub(r"^[-*]\s+", "\u2022 ", s)
         out.append(s)
-    return "\n".join(out)[:4000]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()[:4000]
 
 
 def owner_id():

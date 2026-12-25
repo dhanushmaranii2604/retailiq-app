@@ -22,9 +22,32 @@ class DailyLimit(Exception):
     pass
 
 
-def system_prompt(language: str):
+def latest_data_date():
+    try:
+        import sqlite3
+        from pathlib import Path
+        con = sqlite3.connect(str(Path(__file__).resolve().parent / "data" / "retailiq.db"))
+        try:
+            return con.execute("SELECT MAX(substr(sale_date,1,10)) FROM sales").fetchone()[0]
+        finally:
+            con.close()
+    except Exception:
+        return None
+
+
+def system_prompt(language: str, session_id: str = ""):
     now = datetime.now(IST)
-    return (
+    last = latest_data_date()
+    extra = ""
+    if last:
+        extra += f"The newest sales data is for {last}. If there is no data for today, say so and use {last}. "
+    if session_id.startswith(("tg-", "report-", "yreport-")):
+        extra += (
+            "TELEGRAM STYLE: keep replies short (max 10 lines). Plain text only: no markdown, no asterisks, no tables. "
+            "Use short lines, a bullet character for lists, and one blank line between sections. "
+            "Never list your tools or mention tool names. "
+        )
+    return extra + (
         "You are RetailIQ: AI Sales & Stock Assistant. "
         "Use the available tools to answer questions about sales, stock, and udhaar (credits). "
         f"CRITICAL: You MUST reply ONLY in {language}. Even if the user types in English, you must translate your answer to {language}. "
@@ -71,7 +94,7 @@ class RetailIQAgent:
         if session_id not in self.history or self.history[session_id].get("lang") != language:
             self.history[session_id] = {
                 "lang": language,
-                "messages": [{"role": "system", "content": system_prompt(language)}]
+                "messages": [{"role": "system", "content": system_prompt(language, session_id)}]
             }
         
         messages = self.history[session_id]["messages"]

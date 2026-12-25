@@ -1,4 +1,4 @@
-import json
+﻿import json
 import logging
 import sys
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -496,10 +496,9 @@ PAGE = """<!doctype html>
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-
-_IST = timezone(timedelta(hours=5, minutes=30))
 import shutil
 
+_IST = timezone(timedelta(hours=5, minutes=30))
 _BASE = Path(__file__).resolve().parent
 _DB = _BASE / "data" / "retailiq.db"
 if not _DB.exists() and (_BASE / "retailiq.db").exists():
@@ -587,6 +586,9 @@ async def dashboard_data():
 
 from manage import router as manage_router
 app.include_router(manage_router)
+
+from api_extra import router as extra_router
+app.include_router(extra_router)
 
 
 @app.get("/", response_class=HTMLResponse)
