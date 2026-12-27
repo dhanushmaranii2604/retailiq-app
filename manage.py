@@ -11,6 +11,8 @@ from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
+import demo
+
 load_dotenv()
 router = APIRouter()
 ROOT = Path(__file__).resolve().parent
@@ -20,12 +22,17 @@ bad = []
 
 
 def db():
-    c = sqlite3.connect(str(DB))
+    c = sqlite3.connect(str(demo.path()))
     c.execute("CREATE TABLE IF NOT EXISTS stock_ledger (id INTEGER PRIMARY KEY, created_at TEXT, "
               "product_id INTEGER, delta INTEGER, reason TEXT, ref TEXT)")
     if not any(r[1] == "bill_id" for r in c.execute("PRAGMA table_info(sales)")):
         c.execute("ALTER TABLE sales ADD COLUMN bill_id TEXT")
     return c
+
+
+def log_act(c, action, detail=""):
+    c.execute("CREATE TABLE IF NOT EXISTS activity_log (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, action TEXT, detail TEXT)")
+    c.execute("INSERT INTO activity_log (created_at, action, detail) VALUES (?,?,?)", (datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"), action, detail[:200]))
 
 
 def ledger(c, pid, delta, reason, ref=""):
@@ -34,6 +41,8 @@ def ledger(c, pid, delta, reason, ref=""):
 
 
 def check(pin):
+    if demo.on():
+        return
     now = time.time()
     bad[:] = [t for t in bad if now - t < 300]
     real = os.getenv("APP_PIN", "")
@@ -102,6 +111,7 @@ async def add_product(p: P, x_pin: str = Header("")):
                         (name, p.category.strip()[:40], p.price, p.stock, p.cost_price))
         if p.stock:
             ledger(c, cur.lastrowid, p.stock, "opening stock")
+        log_act(c, "Product added", "%s, price %s, stock %s" % (name, p.price, p.stock))
         c.commit()
     finally:
         c.close()
@@ -116,6 +126,7 @@ async def set_price(pid: int, p: Price, x_pin: str = Header("")):
     c = db()
     try:
         c.execute("UPDATE products SET price=?, cost_price=? WHERE id=?", (p.price, p.cost_price, pid))
+        log_act(c, "Price changed", "product %s: price %s, cost %s" % (pid, p.price, p.cost_price))
         c.commit()
     finally:
         c.close()
@@ -132,6 +143,7 @@ async def add_stock(s: Stock, x_pin: str = Header("")):
             raise HTTPException(400, "Stock cannot go below zero")
         c.execute("UPDATE products SET stock=stock+? WHERE id=?", (s.delta, s.product_id))
         ledger(c, s.product_id, s.delta, "manual adjustment")
+        log_act(c, "Stock adjusted", "product %s: %+d" % (s.product_id, s.delta))
         c.commit()
     finally:
         c.close()
@@ -160,6 +172,7 @@ async def sale(b: Bill, x_pin: str = Header("")):
             c.execute("UPDATE products SET stock=stock-? WHERE id=?", (it.qty, it.product_id))
             ledger(c, it.product_id, -it.qty, "sale", bill)
             total += r[1] * it.qty
+        log_act(c, "Bill saved", "bill %s, total %s" % (bill, total))
         c.commit()
     except HTTPException:
         c.rollback()

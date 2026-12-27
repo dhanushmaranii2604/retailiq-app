@@ -46,6 +46,20 @@ async def lifespan(app):
 
 app = FastAPI(lifespan=lifespan)
 
+import demo
+
+
+@app.middleware("http")
+async def demo_mw(request, call_next):
+    on = request.cookies.get("demo") == "1"
+    if on:
+        demo.ensure()
+    tok = demo.ctx.set(on)
+    try:
+        return await call_next(request)
+    finally:
+        demo.ctx.reset(tok)
+
 class ChatRequest(BaseModel):
     message: str
     session: str = "web"
@@ -53,6 +67,8 @@ class ChatRequest(BaseModel):
 
 @app.post("/chat")
 async def chat(req: ChatRequest):
+    if demo.on():
+        return {"reply": "Demo mode shows sample data only. The AI assistant answers from your real shop data, so ask me in the live version. Try the dashboard pages here."}
     text = req.message.strip()[:1000]
     if not text:
         return {"reply": "Please type a question."}

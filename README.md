@@ -1,101 +1,52 @@
-<div align="center">
+# RetailIQ: AI Sales and Stock Assistant
 
-# RetailIQ — AI Sales & Stock Assistant
+An AI assistant and dashboard for small retail shops. The owner asks questions in English, Hindi, Kannada or Telugu, on the web or on Telegram, and gets answers from live sales and stock data.
 
-**Ask your shop's data a question in English, Hindi, Kannada or Telugu and get a verified answer, on a web dashboard or on Telegram.**
-
-![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)
-![SQLite](https://img.shields.io/badge/SQLite-003B57?style=for-the-badge&logo=sqlite&logoColor=white)
-![Telegram](https://img.shields.io/badge/Telegram_Bot-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)
-![Groq](https://img.shields.io/badge/Groq_LLM-F55036?style=for-the-badge)
-
-</div>
-
----
-
-## Overview
-
-RetailIQ is an AI assistant for small retail shops. The owner asks about **sales, profit and stock** in plain language and gets answers on a web dashboard or through a private Telegram bot. The system also runs routine work automatically, such as scheduled reports and supplier-wise reordering.
-
-It is built around problems seen in day-to-day retail ERP/POS support: stock-outs, manual purchase orders and unexplained sales changes.
+**Live demo:** open the app and press **Try demo mode** (safe sample data).
 
 ## Features
-
-| Feature | What it does |
-|---|---|
-| **Dashboard** | Business health score, revenue and profit trends, top sellers, low-stock bars and a daily action plan |
-| **AI chat in 4 languages** | Answers in English, Hindi, Kannada and Telugu, using database tools only, so there are no invented numbers |
-| **"Why?" engine** | Explains sales changes using only facts found in the data |
-| **Owner-only Telegram bot** | Questions, reports, and automatic reports at 9 AM and 9 PM |
-| **Autopilot reorder** | Groups low-stock items by supplier, asks for approval, then creates a purchase order PDF and a ready WhatsApp message |
-| **Bill photo to entry** | A vision model reads a bill photo and the owner confirms before anything is saved |
-| **Manage page (PIN protected)** | Products, restock, sales entry and stock ledger |
+- **Dashboard (10 pages):** health score, KPIs with trends, 7-day forecast, smart insights, monthly goal, alerts.
+- **AI assistant (MCP + LLM):** sales, profit, low stock, stock-out prediction, dead stock, udhaar, "why did sales change".
+- **Telegram bot (owner only):** 9 AM and 9 PM reports, `/expense`, `/offers`, `/feedback`, `/mood`, bill photo to stock.
+- **Inventory:** status, days left, reorder quantity, dead-stock value.
+- **Billing, products, credit (udhaar) with WhatsApp reminders, expenses and net profit.**
+- **Offers:** discounts for dead stock, bundles, festival ideas, price what-if simulator.
+- **Sentiment analysis:** customer feedback and owner tone.
+- **Anomaly alerts** and a "Why?" explanation for any day.
+- **CSV import** (Ginesys or Excel exports), **backup download**, **activity log**, **system health page**.
+- **Demo mode:** separate sample database, nothing touches real data.
 
 ## Architecture
-
+```mermaid
+flowchart LR
+  U[Owner: browser or Telegram] --> W[FastAPI app]
+  W -->|REST /api/*| DB[(SQLite)]
+  W -->|chat| A[Groq LLM agent]
+  A -->|tool calls| M[MCP server, read-only DB]
+  M --> DB
+  T[Telegram bot] --> A
+  T --> DB
+  DB -->|sync every 20s| S[(Supabase Storage)]
+  W --> D[Dashboard: HTML, JS, Chart.js]
 ```
-Browser / Telegram ──► FastAPI ──► AI agent (Groq, tool calling) ──► MCP server tools ──► SQLite (read-only for the AI)
+
+## Design decisions
+- **MCP tools, read-only database for the AI:** the model can query but cannot corrupt shop data. Writes go through PIN-protected APIs.
+- **Security:** PIN with lockout (5 wrong tries, 5 minutes), owner-only bot, stock ledger and activity log for audit.
+- **Free-tier hosting:** Render free plan sleeps and has an ephemeral disk, so `persist.py` syncs the SQLite file to Supabase Storage and restores it on start. A keep-awake ping covers the sleep.
+- **Rule-based analytics** (insights, anomalies, forecast, offers) run without LLM calls, so they are fast, free and explainable.
+
+## Run locally
+```bash
+pip install -r requirements.txt
+cp .env.example .env     # GROQ_API_KEY, TELEGRAM_BOT_TOKEN, TELEGRAM_OWNER_ID, APP_PIN
+uvicorn web_chat:app --port 8000
 ```
 
-Writes happen only through the PIN-protected Manage API or confirmed Telegram actions, so the AI can read data but can never change it.
+## Environment variables
+`GROQ_API_KEY`, `APP_PIN`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_ID`, optional `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`.
 
-## Tech Stack
+## Limits and next steps
+Single SQLite file (next: PostgreSQL), single shop, PIN-only login (next: user accounts and roles), automated tests to add.
 
-Python · FastAPI · MCP (FastMCP) · SQLite · Groq API · python-telegram-bot · Chart.js · reportlab
-
-## Project Structure
-
-| File | Purpose |
-|---|---|
-| `groq_agent.py` | AI agent with tool calling |
-| `mcp_server.py` | MCP tools that give the AI read-only data access |
-| `web_chat.py` | Web chat API |
-| `telegram_bot.py` | Owner-only Telegram bot |
-| `autopilot.py` | Low-stock detection, supplier grouping, purchase order PDFs |
-| `reports.py` | Scheduled reports |
-| `bill_photo.py` | Bill photo to entry |
-| `manage.py` / `manage.html` | PIN-protected management API and page |
-| `dashboard.html` | Owner dashboard |
-| `import_data.py` | Data import |
-| `tools/` | Helper scripts, including sample data generator |
-
-## Getting Started
-
-1. Install dependencies:
-   ```bash
-   pip install -r requirements.txt
-   pip install reportlab
-   ```
-2. Create a `.env` file with these settings:
-   ```
-   GROQ_API_KEY=
-   TELEGRAM_BOT_TOKEN=
-   TELEGRAM_OWNER_ID=
-   APP_PIN=
-   ```
-3. Create sample data:
-   ```bash
-   python tools/make_sales.py
-   ```
-4. Run `start.bat` and open [http://localhost:8000](http://localhost:8000)
-
-## Screenshots
-
-<!-- Add 2-3 screenshots here, for example:
-![Dashboard](docs/dashboard.png)
-![Telegram bot](docs/telegram.png)
--->
-
-## Notes
-
-Sample data is for demos only. Use real shop data only with the owner's written permission.
-
-## Roadmap
-
-Login and roles · always-on hosting · expenses and net profit · GST summary · POS/ERP import
-
-## Author
-
-**Dhanush M** — IT Support Executive | ERP & Application Support
-[LinkedIn](https://www.linkedin.com/in/dhanush-thetechie/) · [GitHub](https://github.com/dhanushmaranii2604) · dhanushmaranii@gmail.com
+Built by Dhanush M.

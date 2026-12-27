@@ -25,6 +25,7 @@ svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke
 .nav a:hover{background:var(--card);color:var(--ink)}
 .nav a.on{background:var(--card);color:var(--gold);border-color:var(--line)}
 .nav small{margin:14px 12px 4px;font-size:11px;letter-spacing:1.2px;color:var(--mute);text-transform:uppercase;opacity:.7}
+#demobar{display:none;background:#f2b134;color:#12303c;font-weight:700;text-align:center;padding:8px;border-radius:12px;margin-top:6px;font-size:14px}
 .sfoot{margin-top:auto;padding:12px;border:1px solid var(--line);border-radius:14px;font-size:12px;color:var(--mute);background:var(--card)}
 .sfoot b{display:block;color:var(--ink);font-size:13px;margin-bottom:2px}
 .live{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--good);margin-right:6px;box-shadow:0 0 0 0 #5cc8a188;animation:pulse 2s infinite}
@@ -148,11 +149,13 @@ input:focus,select:focus{outline:2px solid var(--gold);outline-offset:-1px}
 <aside id="side">
   <div class="brand"><div class="logo"><svg class="i" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></div>RetailIQ</div>
   <nav class="nav" id="nav"></nav>
+  <button class="btn" id="demobtn" style="width:100%;margin-bottom:10px;justify-content:center"></button>
   <div class="sfoot"><b><span class="live"></span>Live data</b><span id="ddate">Loading…</span></div>
 </aside>
 <div id="shade"></div>
 
 <main>
+  <div id="demobar">Demo mode: sample data only. Changes here never touch the real shop.</div>
   <div class="bar">
     <button class="ib" id="menu" aria-label="Menu"></button>
     <h1 id="title">Home<small id="sub"></small></h1>
@@ -200,6 +203,7 @@ input:focus,select:focus{outline:2px solid var(--gold);outline-offset:-1px}
   <section class="page" id="p-sales">
     <div class="tools"><span class="seg" id="sseg"><button data-d="7">7D</button><button data-d="30" class="on">30D</button><button data-d="90">90D</button><button data-d="365">1Y</button></span>
       <span style="flex:1"></span><a class="btn" id="sdl"></a></div>
+    <div class="card" style="margin-bottom:16px"><h2>Why did sales change?</h2><div class="form"><input id="xd" type="date" style="max-width:160px;flex:none"><button class="btn go" id="xgo">Why?</button></div><div id="xout" class="empty" style="margin-top:10px">Pick a day and press Why? to see the reasons from your data.</div></div>
     <div class="sum" id="ssum"></div>
     <div class="grid"><div class="card s8"><h2>Daily revenue and profit</h2><div class="chart"><canvas id="s-ch"></canvas></div></div>
       <div class="card s4"><h2>Category split</h2><div class="chart"><canvas id="s-cat"></canvas></div></div></div>
@@ -253,9 +257,26 @@ input:focus,select:focus{outline:2px solid var(--gold);outline-offset:-1px}
     <div class="card"><div class="tools"><input id="psearch" placeholder="Search products"></div><div class="tw" style="max-height:none" id="ptab"></div></div>
   </section>
 
+  <!-- SYSTEM -->
+  <section class="page" id="p-system">
+    <div class="sum" id="sysum"></div>
+    <div class="grid"><div class="card s6"><h2>Service health</h2><div id="svc"></div></div>
+      <div class="card s6"><h2>Backup and demo</h2><div class="rep"><div><b>Download backup</b><span>Full copy of your data (.db file). Needs PIN.</span></div><button class="btn" id="bk"></button></div>
+        <div class="rep"><div><b>Demo mode</b><span>Show the app with safe sample data, for interviews and sharing.</span></div><button class="btn go" id="demo2"></button></div>
+        <div class="rep" id="drow" style="display:none"><div><b>Reset demo data</b><span>Rebuilds fresh sample data.</span></div><button class="btn" id="dreset">Reset</button></div></div></div>
+    <div class="grid"><div class="card s6"><h2>Import from CSV (Ginesys or Excel export)</h2>
+        <div class="form"><select id="ik" style="flex:none"><option value="products">Products and stock</option><option value="sales">Sales history</option></select><input id="ifile" type="file" accept=".csv,text/csv"></div>
+        <div class="empty" style="margin:8px 0">In Excel use Save As, then CSV. Columns are matched by name (Name, Category, Price/MRP, Cost, Stock/Qty; for sales Date, Item, Qty, Rate).</div>
+        <button class="btn" id="iprev">Preview</button> <button class="btn go" id="igo" style="display:none">Import</button><div id="iout" style="margin-top:12px"></div></div>
+      <div class="card s6"><h2>Activity log</h2><div class="tw" id="actlog"></div></div></div>
+  </section>
+
   <!-- OFFERS -->
   <section class="page" id="p-offers">
     <div class="card" style="margin-bottom:16px"><h2>Upcoming festivals</h2><div id="fest" class="qa"></div></div>
+    <div class="card" style="margin-bottom:16px"><h2>Price what-if simulator <span class="chip flat">estimate</span></h2>
+      <div class="form"><select id="simp" style="flex:2"></select><span>Price change <b id="simv">0%</b></span><input type="range" id="sim" min="-30" max="30" step="1" value="0" style="flex:2;padding:0"><input id="sime" type="number" step="0.1" value="1.2" title="Demand sensitivity" style="max-width:80px;flex:none"></div>
+      <div id="simout" class="empty" style="margin-top:12px"></div></div>
     <div class="grid" id="offlist"></div>
   </section>
 
@@ -300,13 +321,13 @@ input:focus,select:focus{outline:2px solid var(--gold);outline-offset:-1px}
 
 <script>
 const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
-const inr=n=>"₹"+Math.round(n||0).toLocaleString("en-IN");
+const inr=n=>(n<0?"-":"")+"₹"+Math.abs(Math.round(n||0)).toLocaleString("en-IN");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const P={wallet:"M3 7h16a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2zM3 7l2-3h12v3M16 14h.01",home:"M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10",chart:"M4 20V10M10 20V4M16 20v-7M22 20H2",box:"M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8",users:"M16 20v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2M9 10a4 4 0 100-8 4 4 0 000 8M22 20v-2a4 4 0 00-3-3.9M16 2.1a4 4 0 010 7.8",heart:"M20.8 4.6a5.5 5.5 0 00-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 00-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 000-7.8z",cart:"M3 3h2l2.4 12.4a2 2 0 002 1.6h7.7a2 2 0 002-1.6L21 7H6M9 21a1 1 0 100-2 1 1 0 000 2M18 21a1 1 0 100-2 1 1 0 000 2",tag:"M20.6 13.4l-7.2 7.2a2 2 0 01-2.8 0L2 12V2h10l8.6 8.6a2 2 0 010 2.8zM7 7h.01",file:"M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8zM14 2v6h6M8 13h8M8 17h8",bot:"M12 8V4H8M4 12a2 2 0 012-2h12a2 2 0 012 2v6a2 2 0 01-2 2H6a2 2 0 01-2-2zM9 15h.01M15 15h.01",x:"M18 6L6 18M6 6l12 12",min:"M5 12h14",send:"M22 2L11 13M22 2l-7 20-4-9-9-4z",refresh:"M21 12a9 9 0 01-15.5 6.2L3 16M3 12a9 9 0 0115.5-6.2L21 8M21 3v5h-5M3 21v-5h5",bell:"M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 01-3.4 0",menu:"M3 6h18M3 12h18M3 18h18",dl:"M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3",plus:"M12 5v14M5 12h14",lock:"M5 11h14v10H5zM8 11V7a4 4 0 018 0v4",unlock:"M5 11h14v10H5zM8 11V7a4 4 0 017.5-2",sun:"M12 17a5 5 0 100-10 5 5 0 000 10M12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4",spark:"M12 3l1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2z",print:"M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2M6 14h12v8H6z",calendar:"M3 5h18v16H3zM16 3v4M8 3v4M3 10h18",star:"M12 2l3 7 7 .6-5.3 4.7 1.6 7.2L12 17.8 5.7 21.5l1.6-7.2L2 9.6 9 9z",up:"M3 17l6-6 4 4 8-8M15 7h6v6",down:"M3 7l6 6 4-4 8 8M15 17h6v-6",wa:"M21 12a9 9 0 01-13.4 7.8L3 21l1.3-4.5A9 9 0 1121 12z"};
+const P={shield:"M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",wallet:"M3 7h16a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2zM3 7l2-3h12v3M16 14h.01",home:"M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10",chart:"M4 20V10M10 20V4M16 20v-7M22 20H2",box:"M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8",users:"M16 20v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2M9 10a4 4 0 100-8 4 4 0 000 8M22 20v-2a4 4 0 00-3-3.9M16 2.1a4 4 0 010 7.8",heart:"M20.8 4.6a5.5 5.5 0 00-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 00-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 000-7.8z",cart:"M3 3h2l2.4 12.4a2 2 0 002 1.6h7.7a2 2 0 002-1.6L21 7H6M9 21a1 1 0 100-2 1 1 0 000 2M18 21a1 1 0 100-2 1 1 0 000 2",tag:"M20.6 13.4l-7.2 7.2a2 2 0 01-2.8 0L2 12V2h10l8.6 8.6a2 2 0 010 2.8zM7 7h.01",file:"M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8zM14 2v6h6M8 13h8M8 17h8",bot:"M12 8V4H8M4 12a2 2 0 012-2h12a2 2 0 012 2v6a2 2 0 01-2 2H6a2 2 0 01-2-2zM9 15h.01M15 15h.01",x:"M18 6L6 18M6 6l12 12",min:"M5 12h14",send:"M22 2L11 13M22 2l-7 20-4-9-9-4z",refresh:"M21 12a9 9 0 01-15.5 6.2L3 16M3 12a9 9 0 0115.5-6.2L21 8M21 3v5h-5M3 21v-5h5",bell:"M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 01-3.4 0",menu:"M3 6h18M3 12h18M3 18h18",dl:"M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3",plus:"M12 5v14M5 12h14",lock:"M5 11h14v10H5zM8 11V7a4 4 0 018 0v4",unlock:"M5 11h14v10H5zM8 11V7a4 4 0 017.5-2",sun:"M12 17a5 5 0 100-10 5 5 0 000 10M12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4",spark:"M12 3l1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2z",print:"M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2M6 14h12v8H6z",calendar:"M3 5h18v16H3zM16 3v4M8 3v4M3 10h18",star:"M12 2l3 7 7 .6-5.3 4.7 1.6 7.2L12 17.8 5.7 21.5l1.6-7.2L2 9.6 9 9z",up:"M3 17l6-6 4 4 8-8M15 7h6v6",down:"M3 7l6 6 4-4 8 8M15 17h6v-6",wa:"M21 12a9 9 0 01-13.4 7.8L3 21l1.3-4.5A9 9 0 1121 12z"};
 const ic=n=>`<svg class="i" viewBox="0 0 24 24"><path d="${P[n]||""}"/></svg>`;
 const withI=(n,t)=>ic(n)+(t?`<span>${t}</span>`:"");
-const PAGES=[["home","Home","home"],["sales","Sales","chart"],["inventory","Inventory","box"],["customers","Customers","users"],["sentiment","Sentiment","heart"],["billing","Billing","cart","Operations"],["products","Products","tag"],["expenses","Expenses","wallet"],["reports","Reports","file"],["offers","Offers","spark","Smart"],["assistant","AI Assistant","bot"]];
-const T={home:["Home","Your shop at a glance"],sales:["Sales","Revenue, profit and bills"],inventory:["Inventory","Stock, reorder and dead stock"],customers:["Customers","Credit (udhaar) and reminders"],sentiment:["Sentiment","Customer feedback and owner tone"],billing:["Billing","Create a bill"],products:["Products","Prices and stock"],offers:["Offers","Smart discount and festival ideas"],expenses:["Expenses","Rent, salary, bills and net profit"],reports:["Reports","Download and print"],assistant:["AI Assistant","Ask anything about your shop"]};
+const PAGES=[["home","Home","home"],["sales","Sales","chart"],["inventory","Inventory","box"],["customers","Customers","users"],["sentiment","Sentiment","heart"],["billing","Billing","cart","Operations"],["products","Products","tag"],["expenses","Expenses","wallet"],["reports","Reports","file"],["offers","Offers","spark","Smart"],["assistant","AI Assistant","bot"],["system","System","shield","Admin"]];
+const T={home:["Home","Your shop at a glance"],sales:["Sales","Revenue, profit and bills"],inventory:["Inventory","Stock, reorder and dead stock"],customers:["Customers","Credit (udhaar) and reminders"],sentiment:["Sentiment","Customer feedback and owner tone"],billing:["Billing","Create a bill"],products:["Products","Prices and stock"],system:["System","Health, import, activity and backup"],offers:["Offers","Smart discount and festival ideas"],expenses:["Expenses","Rent, salary, bills and net profit"],reports:["Reports","Download and print"],assistant:["AI Assistant","Ask anything about your shop"]};
 let nav="";PAGES.forEach(p=>{if(p[3])nav+=`<small>${p[3]}</small>`;nav+=`<a href="#/${p[0]}" data-p="${p[0]}">${ic(p[2])}${p[1]}</a>`});$("#nav").innerHTML=nav;
 $("#menu").innerHTML=ic("menu");$("#bi").innerHTML=ic("bell");$("#theme").innerHTML=ic("sun");$("#refresh").innerHTML=ic("refresh");
 $("#qa1").innerHTML=withI("cart","New bill");$("#qa2").innerHTML=withI("box","Check stock");$("#qa3").innerHTML=withI("bot","Ask AI");$("#qa4").innerHTML=withI("dl","Reports");
@@ -322,7 +343,8 @@ function lockUI(){$("#lock").innerHTML=ic(pin()?"unlock":"lock");$("#lock").titl
 function askPin(){return new Promise((res,rej)=>{const m=$("#modal");m.classList.add("on");$("#pininp").value="";setTimeout(()=>$("#pininp").focus(),50);
   const done=ok=>{m.classList.remove("on");$("#pok").onclick=$("#pcancel").onclick=null;if(ok){try{sessionStorage.setItem("pin",$("#pininp").value)}catch(e){}lockUI();res()}else rej(new Error("PIN needed"))};
   $("#pok").onclick=()=>$("#pininp").value?done(true):say("Enter the PIN",1);$("#pcancel").onclick=()=>done(false);$("#pininp").onkeydown=e=>{if(e.key==="Enter")$("#pok").click()}})}
-async function api(u,m,b){if(!pin())await askPin();const r=await fetch(u,{method:m,headers:{"Content-Type":"application/json","X-PIN":pin()},body:b?JSON.stringify(b):undefined});
+const isDemo=()=>document.cookie.includes('demo=1');
+async function api(u,m,b){if(!pin()&&!isDemo())await askPin();const r=await fetch(u,{method:m,headers:{"Content-Type":"application/json","X-PIN":pin()},body:b?JSON.stringify(b):undefined});
   const d=await r.json().catch(()=>({}));if(!r.ok){if(r.status===401){try{sessionStorage.removeItem("pin")}catch(e){}lockUI()}throw new Error(typeof d.detail==="string"?d.detail:"Error "+r.status)}return d}
 $("#lock").onclick=()=>askPin().catch(()=>{});lockUI();
 
@@ -340,7 +362,7 @@ function tbl(head,rows,empty){if(!rows.length)return`<div class="empty">${empty|
 
 /* ---------- HOME ---------- */
 let hrange=7,overview=null;
-function goal(){try{return +localStorage.getItem("goal")||100000}catch(e){return 100000}}
+function goal(){try{const g=+localStorage.getItem("goal");if(g)return g}catch(e){}const k=overview&&overview.kpis.revenue.value;return k?Math.max(10000,Math.round(k/overview.days*30*1.1/10000)*10000):100000}
 async function home(){
   const h=new Date().getHours();$("#greet").textContent=(h<12?"Good morning":h<17?"Good afternoon":"Good evening")+", Dhanush";
   const d=overview=await get("/api/overview?days="+hrange);setMeta(d);
@@ -371,7 +393,7 @@ $("#qa3").onclick=()=>openPanel(true);
 /* ---------- SALES ---------- */
 let srange=30;
 async function sales(){
-  sk($("#ssum"),1);const d=await get("/api/sales?days="+srange),s=d.summary,p=d.previous;setMeta(d);
+  sk($("#ssum"),1);const d=await get("/api/sales?days="+srange),s=d.summary,p=d.previous;setMeta(d);if(!$("#xd").value)$("#xd").value=d.data_date;
   const c=(a,b)=>b?Math.round((a-b)/b*1000)/10:null;
   $("#ssum").innerHTML=[["Revenue",inr(s.revenue),c(s.revenue,p.revenue)],["Profit",inr(s.profit),c(s.profit,p.profit)],["Bills",s.bills,c(s.bills,p.bills)],["Avg bill",inr(s.avg_bill),c(s.avg_bill,p.avg_bill)],["Margin",s.margin+"%",null],["Units sold",s.units,c(s.units,p.units)]].map(x=>`<div class="card"><div class="l">${x[0]}</div><div class="v">${x[1]}</div>${x[2]==null?"":chip(x[2])}</div>`).join("");
   draw("s-ch",{type:"bar",data:{labels:d.daily.map(x=>dlab(x.date)),datasets:[{label:"Revenue",data:d.daily.map(x=>x.revenue),backgroundColor:"#f2b134",borderRadius:4},{label:"Profit",data:d.daily.map(x=>x.profit),backgroundColor:"#5cc8a1",borderRadius:4}]},options:base()});
@@ -381,6 +403,7 @@ async function sales(){
   $("#s-bills").innerHTML=tbl([["Bill"],["Date"],["Total","num"]],b.map(x=>`<tr title="${esc(x.items)}"><td>#${esc(x.bill)}<br><small style="color:var(--mute)">${esc((x.items||"").slice(0,28))}</small></td><td>${esc(x.date)}</td><td class="num">${inr(x.total)}</td></tr>`));
   $("#sdl").href="/api/report/sales.csv?days="+srange;
 }
+$("#xgo").onclick=async()=>{try{const d=await get("/api/explain?day="+$("#xd").value);$("#xout").innerHTML=d.points.map(t=>`<div class="ins" style="color:var(--ink)"><div class="ic">${ic("spark")}</div><div>${esc(t)}</div></div>`).join("")}catch(e){say(e.message,1)}};
 $("#sseg").onclick=e=>{const b=e.target.closest("button");if(!b)return;srange=+b.dataset.d;$$("#sseg button").forEach(x=>x.classList.toggle("on",x===b));sales()};
 
 /* ---------- INVENTORY ---------- */
@@ -434,9 +457,33 @@ $("#ptab").onclick=async e=>{const s=e.target.closest("[data-stock]"),p=e.target
   if(p){const id=+p.dataset.price;await api("/api/products/"+id,"PUT",{price:+$("#pr"+id).value,cost_price:+$("#co"+id).value});say("Price saved");await products()}}catch(x){say(x.message,1)}};
 $("#padd").onclick=async()=>{try{await api("/api/products","POST",{name:$("#pn").value,category:$("#pc").value,price:+$("#pp").value,cost_price:+$("#pk").value,stock:parseInt($("#ps").value||0)});say("Product added");["pn","pc","pp","pk","ps"].forEach(i=>$("#"+i).value="");products()}catch(x){say(x.message,1)}};
 
+/* ---------- SYSTEM ---------- */
+let icsv="";
+async function system(){const d=await get("/api/system");
+  $("#sysum").innerHTML=[["Database size",d.db_kb+" KB"],["Server uptime",d.uptime_min+" min"],["Last cloud sync",d.last_sync||"not synced"]].concat(Object.entries(d.counts)).map(x=>`<div class="card"><div class="l">${x[0]}</div><div class="v" style="font-size:20px">${x[1]}</div></div>`).join("");
+  $("#svc").innerHTML=d.services.map(x=>`<div class="rep"><b>${x.name}</b><span class="pill ${x.ok?"p-ok":"p-out"}">${x.ok?"Working":"Not set"}</span></div>`).join("");
+  $("#drow").style.display=d.demo?"flex":"none";
+  const a=await get("/api/activity");$("#actlog").innerHTML=tbl([["When"],["Action"],["Detail"]],a.map(x=>`<tr><td>${esc(x.at)}</td><td>${esc(x.action)}</td><td>${esc(x.detail)}</td></tr>`),"No activity yet.")}
+$("#bk").innerHTML=withI("dl","Backup");
+$("#bk").onclick=async()=>{try{if(!pin()&&!isDemo())await askPin();const r=await fetch("/api/backup",{headers:{"X-PIN":pin()}});if(!r.ok)throw new Error(r.status===401?"Wrong PIN":"Backup failed");const u=URL.createObjectURL(await r.blob()),a=document.createElement("a");a.href=u;a.download="retailiq_backup.db";a.click();setTimeout(()=>URL.revokeObjectURL(u),2000);say("Backup downloaded")}catch(e){say(e.message,1)}};
+$("#dreset").onclick=async()=>{await fetch("/api/demo/reset",{method:"POST"});say("Demo data rebuilt");system()};
+$("#ifile").onchange=async e=>{const f=e.target.files[0];icsv=f?await f.text():"";$("#igo").style.display="none";$("#iout").innerHTML=""};
+$("#iprev").onclick=async()=>{if(!icsv)return say("Choose a CSV file first",1);try{const r=await fetch("/api/import/"+$("#ik").value+"?preview=true",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({csv:icsv})});const d=await r.json();if(!r.ok)throw new Error(d.detail||"Could not read file");
+  $("#iout").innerHTML=`<div class="fi"><b>${d.ok} rows ready</b>${d.bad?`, ${d.bad} problem rows`:""}<br>Matched columns: ${esc(Object.entries(d.columns).map(([k,v])=>k+" ← "+v).join(", "))}${d.errors.length?`<br><small style="color:var(--bad)">${d.errors.map(esc).join("<br>")}</small>`:""}</div>`;$("#igo").style.display=d.ok?"inline-flex":"none"}catch(e){say(e.message,1)}};
+$("#igo").onclick=async()=>{try{const d=await api("/api/import/"+$("#ik").value,"POST",{csv:icsv});say(`Imported ${d.imported} rows`+(d.skipped?`, skipped ${d.skipped} unknown products`:""));$("#igo").style.display="none";system()}catch(e){say(e.message,1)}};
+function demoUI(){const on=isDemo();$("#demobar").style.display=on?"block":"none";$("#demobtn").innerHTML=on?withI("x","Exit demo mode"):withI("spark","Try demo mode");$("#demo2").innerHTML=on?"Exit demo":"Start demo"}
+function toggleDemo(){document.cookie=isDemo()?"demo=; Max-Age=0; path=/":"demo=1; path=/; SameSite=Lax";try{sessionStorage.removeItem("pin")}catch(e){}location.reload()}
+$("#demobtn").onclick=toggleDemo;$("#demo2").onclick=toggleDemo;demoUI();
+
 /* ---------- OFFERS ---------- */
 let offs=[];
-async function offers(){const d=await get("/api/offers");offs=d.offers;
+let simItems=[];
+function sim(){const x=simItems.find(i=>i.id==+$("#simp").value);if(!x)return;const ch=+$("#sim").value/100,e=+$("#sime").value||0;$("#simv").textContent=(ch>=0?"+":"")+Math.round(ch*100)+"%";
+  const p1=x.price*(1+ch),u1=Math.max(0,x.sold30*(1-e*ch)),r0=x.price*x.sold30,r1=p1*u1,f0=(x.price-x.cost)*x.sold30,f1=(p1-x.cost)*u1,dl=f1-f0;
+  $("#simout").innerHTML=tbl([[""],["Now","num"],["After","num"]],[["Price",inr(x.price),inr(p1)],["Units sold / 30 days",x.sold30,Math.round(u1)],["Revenue",inr(r0),inr(r1)],["Profit",inr(f0),inr(f1)]].map(r=>`<tr><td>${r[0]}</td><td class="num">${r[1]}</td><td class="num">${r[2]}</td></tr>`))+`<div style="margin-top:10px;font-weight:700;color:${dl>=0?"var(--good)":"var(--bad)"}">Estimated profit change: ${dl>=0?"+":""}${inr(dl)} per 30 days</div><div class="empty">Assumes sales change by ${e} × the price change. Test a small change in the shop to confirm.</div>`}
+$("#simp").onchange=sim;$("#sim").oninput=sim;$("#sime").oninput=sim;
+async function offers(){const inv2=await get("/api/inventory");simItems=inv2.items.filter(i=>i.price);if(!$("#simp").options.length||$("#simp").options.length!==simItems.length)$("#simp").innerHTML=simItems.map(i=>`<option value="${i.id}">${esc(i.name)} (₹${i.price})</option>`).join("");sim();
+  const d=await get("/api/offers");offs=d.offers;
   $("#fest").innerHTML=d.festivals.length?d.festivals.map(f=>`<span class="chip flat" style="font-size:14px;padding:6px 12px">${esc(f.name)} · ${f.days?f.days+" days":"today"}</span>`).join(""):'<span class="empty">No major festival in the next 45 days.</span>';
   $("#offlist").innerHTML=offs.length?offs.map((o,i)=>`<div class="card s6"><h2><span class="pill p-low">${esc(o.type)}</span></h2><div style="font-size:18px;font-weight:700;margin-bottom:6px">${esc(o.title)}</div><div class="empty" style="margin-bottom:12px">${esc(o.detail)}</div><div class="fi" style="margin-bottom:12px">${esc(o.message)}</div><div class="qa"><button class="btn sm" data-copy="${i}">Copy message</button><a class="btn sm go" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(o.message)}">${ic("wa")}Share on WhatsApp</a></div></div>`).join(""):'<div class="card s12 empty">No offers needed right now. Stock is moving well.</div>'}
 $("#offlist").onclick=e=>{const b=e.target.closest("[data-copy]");if(b&&navigator.clipboard)navigator.clipboard.writeText(offs[+b.dataset.copy].message).then(()=>say("Message copied")).catch(()=>say("Copy not allowed by browser",1))};
@@ -478,7 +525,7 @@ $("#fab").onclick=()=>openPanel(true);$("#pclose").onclick=()=>openPanel(false);
 
 /* ---------- shell ---------- */
 function setMeta(d){const dt=d.data_date;if(dt)$("#ddate").textContent="Latest sales: "+dlab(dt)}
-const LOAD={offers,home,sales,inventory,customers,sentiment,billing,products,expenses,reports,assistant:()=>{renderChat()}};let current="home";
+const LOAD={system,offers,home,sales,inventory,customers,sentiment,billing,products,expenses,reports,assistant:()=>{renderChat()}};let current="home";
 async function route(){let p=(location.hash.replace("#/","")||"home");if(!LOAD[p])p="home";current=p;
   $$(".page").forEach(x=>x.classList.toggle("on",x.id==="p-"+p));$$("#nav a").forEach(a=>a.classList.toggle("on",a.dataset.p===p));
   $("#title").innerHTML=`${T[p][0]}<small>${T[p][1]}</small>`;document.title=T[p][0]+" · RetailIQ";closeSide();

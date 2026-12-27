@@ -11,7 +11,10 @@ from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from manage import check
+import time
+
+import demo
+from manage import check, log_act
 
 router = APIRouter()
 ROOT = Path(__file__).resolve().parent
@@ -30,9 +33,11 @@ BILL = "COUNT(DISTINCT COALESCE(s.bill_id,'r'||s.rowid))"
 D = "substr(s.sale_date,1,10)"
 
 
+START = time.time()
+
+
 def con():
-    c = sqlite3.connect(str(DB))
-    return c
+    return sqlite3.connect(str(demo.path()))
 
 
 def prepare():
@@ -252,6 +257,17 @@ async def overview(days: int = 7):
     if top:
         actions.append({"level": "low", "page": "sales", "text": f"Keep {top[0][0]} well stocked: best seller."})
 
+    hist = [x["revenue"] for x in daily(iso(end - timedelta(days=15)), iso(end - timedelta(days=1)))]
+    anomalies = []
+    if len(hist) >= 7 and sum(hist) > 0:
+        mean = sum(hist) / len(hist)
+        sd = (sum((v - mean) ** 2 for v in hist) / len(hist)) ** 0.5 or 1
+        z = (today["revenue"] - mean) / sd
+        if z <= -1.5:
+            anomalies.append({"level": "high", "page": "sales", "text": f"Unusual drop: {today['revenue']:,} rupees on the last day vs a normal {round(mean):,}. Open Sales and press Why?"})
+        elif z >= 2:
+            anomalies.append({"level": "low", "page": "sales", "text": f"Unusual spike: {today['revenue']:,} rupees vs a normal {round(mean):,}. Find out why and repeat it."})
+    actions = anomalies + actions
     return {
         "data_date": iso(end), "days": days, "today": today, "yesterday": yest, "kpis": kp, "daily": series,
         "forecast": fc, "categories": [{"name": r[0], "revenue": round(r[1])} for r in cats],
@@ -331,6 +347,7 @@ async def add_udhaar(b: Credit, x_pin: str = Header("")):
     try:
         c.execute("INSERT INTO credits (customer_name, amount, phone, created_at, status) VALUES (?,?,?,?, 'pending')",
                   (name, b.amount, b.phone.strip()[:15], datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")))
+        log_act(c, "Credit added", f"{name}: {b.amount:.0f}")
         c.commit()
     finally:
         c.close()
@@ -343,8 +360,9 @@ async def clear_udhaar(b: Clear, x_pin: str = Header("")):
     c = con()
     try:
         cur = c.execute("UPDATE credits SET status='paid' WHERE lower(customer_name)=lower(?) AND status='pending'", (b.customer.strip(),))
-        c.commit()
         n = cur.rowcount
+        log_act(c, "Credit cleared", b.customer.strip())
+        c.commit()
     finally:
         c.close()
     if not n:
@@ -449,6 +467,7 @@ async def add_expense(b: Expense, x_pin: str = Header("")):
     c = con()
     try:
         c.execute("INSERT INTO expenses (date, category, amount, note) VALUES (?,?,?,?)", (d, b.category.strip()[:30] or "Other", b.amount, b.note.strip()[:120]))
+        log_act(c, "Expense added", f"{b.category}: {b.amount:.0f}")
         c.commit()
     finally:
         c.close()
@@ -461,6 +480,7 @@ async def del_expense(eid: int, x_pin: str = Header("")):
     c = con()
     try:
         c.execute("DELETE FROM expenses WHERE id=?", (eid,))
+        log_act(c, "Expense deleted", f"id {eid}")
         c.commit()
     finally:
         c.close()
@@ -519,3 +539,205 @@ def offers_data():
 @router.get("/api/offers")
 async def offers():
     return offers_data()
+
+
+@router.get("/api/explain")
+async def explain(day: str = ""):
+    try:
+        d = datetime.strptime(day, "%Y-%m-%d").date() if day else latest()
+    except ValueError:
+        raise HTTPException(400, "Date must be YYYY-MM-DD")
+    p = d - timedelta(days=1)
+    cur, prv = rng(iso(d), iso(d)), rng(iso(p), iso(p))
+
+    def prod(x):
+        return {r[0]: (r[1], r[2]) for r in q(f"SELECT p.name, SUM({SALE}), AVG(s.unit_price) FROM sales s JOIN products p ON p.id=s.product_id WHERE {D}=? GROUP BY p.id", (iso(x),))}
+    a, b = prod(d), prod(p)
+    moves = sorted(((n, round(a.get(n, (0, 0))[0] - b.get(n, (0, 0))[0])) for n in set(a) | set(b)), key=lambda m: m[1])
+    same = [rng(iso(d - timedelta(days=7 * k)), iso(d - timedelta(days=7 * k)))["revenue"] for k in range(1, 5)]
+    same = [v for v in same if v > 0]
+    low = {r[0] for r in q("SELECT name FROM products WHERE stock <= 5")}
+    pts = []
+    if not cur["revenue"]:
+        pts.append(f"No sales were recorded on {iso(d)}.")
+    ch = pct(cur["revenue"], prv["revenue"])
+    pts.append(f"Revenue on {d.strftime('%A %d %b')} was {cur['revenue']:,} rupees" + (f", {'up' if ch >= 0 else 'down'} {abs(ch)}% from {prv['revenue']:,} the day before." if ch is not None else "."))
+    if cur["bills"] != prv["bills"] or cur["avg_bill"] != prv["avg_bill"]:
+        pts.append(f"Bills: {prv['bills']} to {cur['bills']}. Average bill: {prv['avg_bill']:,} to {cur['avg_bill']:,} rupees.")
+    drops = [m for m in moves if m[1] < 0][:3]
+    gains = [m for m in reversed(moves) if m[1] > 0][:3]
+    if drops:
+        pts.append("Biggest drops: " + ", ".join(f"{n} ({c:,})" for n, c in drops) + ".")
+    if gains:
+        pts.append("Biggest gains: " + ", ".join(f"+{c:,} {n}" for n, c in gains) + ".")
+    for n in a:
+        if n in b and b[n][1] and abs(a[n][1] - b[n][1]) > 0.03 * b[n][1]:
+            pts.append(f"Price of {n} changed from {round(b[n][1])} to {round(a[n][1])}.")
+    gone = [n for n in b if n not in a and n in low]
+    if gone:
+        pts.append("Possible stock-out (sold yesterday, none today, stock is low): " + ", ".join(gone) + ".")
+    if same and cur["revenue"]:
+        avg = round(sum(same) / len(same))
+        pts.append(f"Compared with the usual {d.strftime('%A')}: {avg:,} rupees on average, so this day was {'above' if cur['revenue'] >= avg else 'below'} normal.")
+    return {"date": iso(d), "revenue": cur["revenue"], "previous": prv["revenue"], "change": ch, "points": pts}
+
+
+@router.get("/api/activity")
+async def activity():
+    rows = q("SELECT created_at, action, COALESCE(detail,'') FROM activity_log ORDER BY id DESC LIMIT 60")
+    return [{"at": str(r[0])[:16], "action": r[1], "detail": r[2]} for r in rows]
+
+
+@router.get("/api/system")
+async def system():
+    import os
+    def n(t):
+        r = q(f"SELECT COUNT(*) FROM {t}")
+        return r[0][0] if r else 0
+    try:
+        size = round(demo.path().stat().st_size / 1024)
+    except Exception:
+        size = 0
+    last = None
+    try:
+        import persist
+        last = persist._state.get("mtime") or None
+    except Exception:
+        pass
+    env = lambda k: bool(os.getenv(k, "").strip())
+    return {"demo": demo.on(), "uptime_min": round((time.time() - START) / 60), "db_kb": size,
+            "counts": {"Products": n("products"), "Sales rows": n("sales"), "Credit entries": n("credits"), "Expenses": n("expenses"), "Feedback": n("sentiment_log")},
+            "services": [{"name": "AI assistant (Groq key)", "ok": env("GROQ_API_KEY")}, {"name": "Telegram bot token", "ok": env("TELEGRAM_BOT_TOKEN")},
+                         {"name": "Telegram owner ID", "ok": env("TELEGRAM_OWNER_ID")}, {"name": "PIN set", "ok": env("APP_PIN")},
+                         {"name": "Permanent storage (Supabase)", "ok": env("SUPABASE_URL") and env("SUPABASE_SERVICE_KEY")}],
+            "last_sync": datetime.fromtimestamp(last, IST).strftime("%d %b %H:%M") if last else None}
+
+
+@router.get("/api/backup")
+async def backup(x_pin: str = Header("")):
+    check(x_pin)
+    import os
+    import tempfile
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".db")
+    tmp.close()
+    try:
+        s, d = sqlite3.connect(str(demo.path())), sqlite3.connect(tmp.name)
+        s.backup(d)
+        d.close()
+        s.close()
+        data = Path(tmp.name).read_bytes()
+    finally:
+        os.unlink(tmp.name)
+    return Response(data, media_type="application/octet-stream", headers={"Content-Disposition": 'attachment; filename="retailiq_backup.db"'})
+
+
+@router.post("/api/demo/reset")
+async def demo_reset():
+    demo.build()
+    return {"ok": True}
+
+
+SYN = {
+    "products": {"name": ("name", "productname", "item", "itemname", "product", "description", "article"),
+                 "category": ("category", "group", "itemgroup", "department", "section"),
+                 "price": ("price", "mrp", "sellingprice", "rate", "saleprice", "rsp"),
+                 "cost_price": ("cost", "costprice", "purchaseprice", "cp", "landedcost"),
+                 "stock": ("stock", "qty", "quantity", "closingstock", "balance", "onhand", "balanceqty")},
+    "sales": {"date": ("date", "saledate", "billdate", "invoicedate", "txndate"),
+              "product": ("product", "item", "name", "productname", "itemname", "article"),
+              "quantity": ("qty", "quantity", "qtysold", "units"),
+              "price": ("price", "rate", "unitprice", "mrp", "sellingprice", "netrate"),
+              "bill": ("bill", "billno", "invoice", "invoiceno", "billnumber")}}
+
+
+class Csv(BaseModel):
+    csv: str
+
+
+def _norm(s):
+    return "".join(ch for ch in str(s).lower() if ch.isalnum())
+
+
+def _num(v, default=None):
+    try:
+        return float(str(v).replace(",", "").replace("\u20b9", "").strip())
+    except Exception:
+        return default
+
+
+@router.post("/api/import/{kind}")
+async def import_csv(kind: str, b: Csv, preview: bool = False, x_pin: str = Header("")):
+    if kind not in SYN:
+        raise HTTPException(404, "Unknown import")
+    if not preview:
+        check(x_pin)
+    rd = csv.DictReader(io.StringIO(b.csv.strip().lstrip("\ufeff")))
+    if not rd.fieldnames:
+        raise HTTPException(400, "The file looks empty")
+    heads = {_norm(h): h for h in rd.fieldnames}
+    cols = {}
+    for key, names in SYN[kind].items():
+        for nm in names:
+            if nm in heads:
+                cols[key] = heads[nm]
+                break
+    need = ("name", "price") if kind == "products" else ("date", "product", "quantity")
+    miss = [k for k in need if k not in cols]
+    if miss:
+        raise HTTPException(400, "Could not find column(s): " + ", ".join(miss) + ". Found: " + ", ".join(rd.fieldnames))
+    rows, bad = [], []
+    for i, r in enumerate(rd, 2):
+        g = lambda k: (r.get(cols[k]) or "").strip() if k in cols else ""
+        if kind == "products":
+            if not g("name") or _num(g("price")) is None:
+                bad.append(f"Row {i}: name or price missing")
+                continue
+            rows.append({"name": g("name")[:80], "category": g("category")[:40], "price": _num(g("price")), "cost": _num(g("cost_price"), 0), "stock": int(_num(g("stock"), 0) or 0)})
+        else:
+            try:
+                dd = datetime.strptime(g("date")[:10], "%Y-%m-%d").date()
+            except ValueError:
+                try:
+                    dd = datetime.strptime(g("date")[:10], "%d-%m-%Y").date()
+                except ValueError:
+                    try:
+                        dd = datetime.strptime(g("date")[:10], "%d/%m/%Y").date()
+                    except ValueError:
+                        bad.append(f"Row {i}: date not understood ({g('date')})")
+                        continue
+            qn = _num(g("quantity"))
+            if not g("product") or not qn or qn <= 0:
+                bad.append(f"Row {i}: product or quantity missing")
+                continue
+            rows.append({"date": iso(dd), "product": g("product"), "qty": int(qn), "price": _num(g("price")), "bill": g("bill")})
+        if len(rows) >= 5000:
+            bad.append("Only the first 5000 rows are imported at a time")
+            break
+    out = {"columns": cols, "ok": len(rows), "bad": len(bad), "errors": bad[:8], "sample": rows[:5], "imported": 0, "skipped": 0}
+    if preview:
+        return out
+    c = con()
+    try:
+        if kind == "products":
+            for x in rows:
+                ex = c.execute("SELECT id FROM products WHERE lower(name)=lower(?)", (x["name"],)).fetchone()
+                if ex:
+                    c.execute("UPDATE products SET category=COALESCE(NULLIF(?,''),category), price=?, cost_price=?, stock=? WHERE id=?", (x["category"], x["price"], x["cost"], x["stock"], ex[0]))
+                else:
+                    c.execute("INSERT INTO products (name, category, price, stock, cost_price) VALUES (?,?,?,?,?)", (x["name"], x["category"], x["price"], x["stock"], x["cost"]))
+                out["imported"] += 1
+        else:
+            ids = {r[1].lower(): (r[0], r[2]) for r in c.execute("SELECT id, name, price FROM products")}
+            for x in rows:
+                pr = ids.get(x["product"].lower())
+                if not pr:
+                    out["skipped"] += 1
+                    continue
+                c.execute("INSERT INTO sales (product_id, quantity, unit_price, sale_date, bill_id) VALUES (?,?,?,?,?)",
+                          (pr[0], x["qty"], x["price"] if x["price"] else pr[1], x["date"], x["bill"] or "imp" + x["date"].replace("-", "")))
+                out["imported"] += 1
+        log_act(c, "CSV import", f"{kind}: {out['imported']} rows")
+        c.commit()
+    finally:
+        c.close()
+    return out
